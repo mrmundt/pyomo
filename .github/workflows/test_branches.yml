@@ -541,43 +541,47 @@ jobs:
       if: ${{ ! matrix.slim }}
       run: |
         IPOPT_DIR=$TPL_DIR/ipopt
-        echo "$IPOPT_DIR" >> $GITHUB_PATH
-        echo "LD_LIBRARY_PATH=$LD_LIBRARY_PATH:$IPOPT_DIR" >> $GITHUB_ENV
-        echo "DYLD_LIBRARY_PATH=$DYLD_LIBRARY_PATH:$IPOPT_DIR" >> $GITHUB_ENV
-        echo "PYOMO_PATH=$IPOPT_DIR:$PYOMO_PATH" >> $GITHUB_ENV
+        IDAES_EXT_VER=4.0.0rc3
+        # 4.x tarballs unpack into bin/ and lib/ subdirectories
+        echo "$IPOPT_DIR/bin" >> $GITHUB_PATH
+        if test "${{matrix.TARGET}}" == win; then
+            # Windows finds the solver DLLs through PATH
+            echo "$IPOPT_DIR/lib" >> $GITHUB_PATH
+        fi
+        echo "LD_LIBRARY_PATH=$LD_LIBRARY_PATH:$IPOPT_DIR/lib" >> $GITHUB_ENV
+        echo "DYLD_LIBRARY_PATH=$DYLD_LIBRARY_PATH:$IPOPT_DIR/lib" >> $GITHUB_ENV
+        echo "PYOMO_PATH=$IPOPT_DIR/bin:$IPOPT_DIR/lib:$PYOMO_PATH" >> $GITHUB_ENV
         mkdir -p "$IPOPT_DIR"
-        IPOPT_TAR=${DOWNLOAD_DIR}/ipopt.tar.gz
-        if test ! -e $IPOPT_TAR; then
-            echo "...downloading Ipopt"
-            URL=https://github.com/IDAES/idaes-ext
-            RELEASE=$(curl -s -H 'Accept: application/json' ${URL}/releases/latest)
-            VER=$(echo $RELEASE | sed -e 's/.*"tag_name":"\([^"]*\)".*/\1/')
-            if test -z "$VER"; then
-                echo "FAILED identifying IPOPT release"
-                exit 1
-            fi
-            URL=${URL}/releases/download/$VER
-            if test "${{matrix.TARGET}}" == linux; then
-                curl $URL/idaes-solvers-ubuntu2204-x86_64.tar.gz > "$IPOPT_TAR"
-            elif test "${{matrix.TARGET}}" == osx; then
-                curl $URL/idaes-solvers-darwin-aarch64.tar.gz > "$IPOPT_TAR"
-            else
+        if test "${{matrix.TARGET}}" == linux; then
+            # e.g., ubuntu2404-x86_64, ubuntu2204-aarch64
+            source /etc/os-release
+            PLATFORM=ubuntu${VERSION_ID//./}-$(uname -m)
+        elif test "${{matrix.TARGET}}" == osx; then
+            PLATFORM=darwin-$(uname -m)    # arm64
+        else
+            PLATFORM=windows-x86_64
+        fi
+        URL=https://github.com/IDAES/idaes-ext/releases/download/$IDAES_EXT_VER
+        cd "$IPOPT_DIR"
+        for PKG in solvers functions; do
+            TAR=${DOWNLOAD_DIR}/idaes-${PKG}-${IDAES_EXT_VER}.tar.gz
+            if test ! -e "$TAR"; then
+                echo "...downloading idaes-${PKG}-${PLATFORM} ($IDAES_EXT_VER)"
                 # Note: use stdout redirection instead of -o because the
                 # shell can handle mixed "/" and "\", but curl cannot.
-                curl $URL/idaes-solvers-windows-x86_64.tar.gz > "$IPOPT_TAR"
+                curl $URL/idaes-${PKG}-${PLATFORM}.tar.gz > "$TAR"
             fi
-        fi
-        cd "$IPOPT_DIR"
-        if test "${{matrix.TARGET}}" == win; then
-            # tar on Windows apparently can't open "drive:\path" file names
-            tar -xzi < "$IPOPT_TAR"
-        else
-            tar -xzf "$IPOPT_TAR"
-        fi
+            if test "${{matrix.TARGET}}" == win; then
+                # tar on Windows apparently can't open "drive:\path" file names
+                tar -xzi < "$TAR"
+            else
+                tar -xzf "$TAR"
+            fi
+        done
         echo ""
         echo "$IPOPT_DIR"
-        ls -l $IPOPT_DIR
-        $IPOPT_DIR/ipopt -v
+        ls -l $IPOPT_DIR/bin $IPOPT_DIR/lib
+        $IPOPT_DIR/bin/ipopt -v
 
     - name: Install GAMS
       if: ${{ ! matrix.slim && matrix.TARGET != 'osx' }}
